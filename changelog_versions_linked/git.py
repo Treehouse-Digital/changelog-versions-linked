@@ -1,10 +1,16 @@
 # Copyright 2026 Treehouse Digital
 """Git-related utilities for changelog versions linked."""
 
+from __future__ import annotations
+
+import contextlib
 import re
 import subprocess
-from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 __all__ = [
     "NoGitRemoteUrlError",
@@ -40,42 +46,65 @@ def get_tracked_changelog_files() -> list[Path]:
     return [Path(filename) for filename in result.stdout.split("\0") if filename]
 
 
+class _AttemptsOnDecorate(list):
+    def __init__(self) -> None:
+        super().__init__()
+        self._remote_url = None
+
+    @property
+    def remote_url(self) -> str | None:
+        """Return the currently determined remote URL, if any."""
+        return self._remote_url
+
+    def __call__(self, msg: str) -> None:
+        def call_func_on_decorate(func: Callable[[], None]) -> None:
+            if self.remote_url is None:
+                self.append(msg)
+                with contextlib.suppress(subprocess.CalledProcessError):
+                    value = func()
+                if isinstance(value, str) and (value := value.strip()):
+                    self._remote_url = value
+
+        return call_func_on_decorate
+
+    def raise_if_no_remote_url(self) -> None:
+        """Raise an error if no remote URL could be determined."""
+        if self.remote_url is None:
+            lines = [
+                "No Git remote URL found from trying:",
+                *(f"{count}. {line}" for count, line in enumerate(self, start=1)),
+            ]
+            raise NoGitRemoteUrlError("\n".join(lines)) from None
+
+
 def fetch_url() -> str:
     """Fetch the Git remote URL for the current repository."""
-    remote_url = None
-    try:  # try current branch first
+    attempt_on_decorate = _AttemptsOnDecorate()
+
+    @attempt_on_decorate("Current branch remote")
+    def try_current_branch() -> str:
         current_branch = _git("rev-parse", "--abbrev-ref", "HEAD")
-        default_remote = _git("config", "--get", f"branch.{current_branch}.remote")
-        remote_url = _git("config", "--get", f"remote.{default_remote}.url")
-    except subprocess.CalledProcessError:
-        try:  # Then attempt to get default branch
-            default_branch = _git("config", "--get", "init.defaultBranch")
-            default_remote = _git("config", "--get", f"branch.{default_branch}.remote")
-            remote_url = _git("config", "--get", f"remote.{default_remote}.url")
-        except subprocess.CalledProcessError:
-            try:  # Then just try origin as remote
-                remote_url = _git("config", "--get", "remote.origin.url")
-            except subprocess.CalledProcessError:
-                # Just pull the first remote URL available
-                try:
-                    stdout = _git("config", "--get-regexp", r"remote\..+\.url")
-                except subprocess.CalledProcessError:
-                    remote_url = None
-                else:
-                    iter_urls = (line.split(" ", 1)[1] for line in stdout.splitlines())
-                    remote_url = next(iter_urls, None)
+        current_remote = _git("config", "--get", f"branch.{current_branch}.remote")
+        return _git("config", "--get", f"remote.{current_remote}.url")
 
-    if remote_url is None:
-        lines = [
-            "No Git remote URL found from trying:",
-            "1. Current branch remote",
-            "2. Default branch remote",
-            "3. Origin remote",
-            "4. Any available remote URL",
-        ]
-        raise NoGitRemoteUrlError("\n".join(lines)) from None
+    @attempt_on_decorate("Default branch remote")
+    def try_default_branch() -> str:
+        default_branch = _git("config", "--get", "init.defaultBranch")
+        default_remote = _git("config", "--get", f"branch.{default_branch}.remote")
+        return _git("config", "--get", f"remote.{default_remote}.url")
 
-    return remote_url
+    @attempt_on_decorate("Origin remote")
+    def try_origin_url() -> str:
+        return _git("config", "--get", "remote.origin.url")
+
+    @attempt_on_decorate("Any available remote URL")
+    def try_any_remote_url() -> str:
+        stdout = _git("config", "--get-regexp", r"remote\..+\.url")
+        iter_urls = (line.split(" ", 1)[1] for line in stdout.splitlines())
+        return next(iter_urls, None)
+
+    attempt_on_decorate.raise_if_no_remote_url()
+    return attempt_on_decorate.remote_url
 
 
 def to_url_from_git() -> Callable[[str], str]:
