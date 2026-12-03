@@ -61,9 +61,8 @@ class _AttemptsOnDecorate(list):
             if self.remote_url is None:
                 self.append(msg)
                 with contextlib.suppress(subprocess.CalledProcessError):
-                    value = func()
-                if isinstance(value, str) and (value := value.strip()):
-                    self._remote_url = value
+                    if isinstance(value := func(), str) and (value := value.strip()):
+                        self._remote_url = value
 
         return call_func_on_decorate
 
