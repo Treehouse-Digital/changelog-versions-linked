@@ -1,4 +1,5 @@
 #!/bin/env python3
+# Copyright 2026 Treehouse Digital
 """Ensure all version links are present in the changelog.
 
 By default it assumes it's being run from a Git repository and attempts to:
@@ -31,7 +32,7 @@ import rich.traceback
 from rich.logging import RichHandler
 
 from .exception_group import GroupedError
-from .git import get_tracked_changelog_files, to_url_from_git
+from .git import NoGitRemoteUrlError, get_tracked_changelog_files, to_url_from_git
 from .newlines_factories import EofNewlinesFactory, ReNewlinesFactory
 
 if TYPE_CHECKING:
@@ -132,7 +133,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         LOGGER.info("Skipping as we're on CI and --no-ci-skip not passed in")
     else:
         if not args.url_template:
-            to_url = to_url_from_git()
+            try:
+                to_url = to_url_from_git()
+            except NoGitRemoteUrlError as e:
+                parser.error(
+                    "Consider providing a URL template with --url-template as we're "
+                    f"unable to automatically determine URL: {e}"
+                )
         else:
 
             def to_url(version: str) -> str:
