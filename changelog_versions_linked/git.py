@@ -6,7 +6,12 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-__all__ = ["NoGitRemoteUrlError", "get_tracked_changelog_files", "to_url_from_git"]
+__all__ = [
+    "NoGitRemoteUrlError",
+    "fetch_url",
+    "get_tracked_changelog_files",
+    "to_url_from_git",
+]
 
 
 class NoGitRemoteUrlError(RuntimeError):
@@ -35,8 +40,9 @@ def get_tracked_changelog_files() -> list[Path]:
     return [Path(filename) for filename in result.stdout.split("\0") if filename]
 
 
-def to_url_from_git() -> Callable[[str], str]:
-    """Generate a URL template function based on the current Git remote."""
+def fetch_url() -> str:
+    """Fetch the Git remote URL for the current repository."""
+    remote_url = None
     try:  # try current branch first
         current_branch = _git("rev-parse", "--abbrev-ref", "HEAD")
         default_remote = _git("config", "--get", f"branch.{current_branch}.remote")
@@ -51,18 +57,30 @@ def to_url_from_git() -> Callable[[str], str]:
                 remote_url = _git("config", "--get", "remote.origin.url")
             except subprocess.CalledProcessError:
                 # Just pull the first remote URL available
-                found_block = _git("config", "--get-regexp", r"remote\.[^.]+\.url")
-                iter_urls = (line.split(" ", 1)[1] for line in found_block.splitlines())
-                remote_url = next(iter_urls, None)
-                if remote_url is None:
-                    lines = [
-                        "No Git remote URL found from trying:",
-                        "1. Current branch remote",
-                        "2. Default branch remote",
-                        "3. Origin remote",
-                        "4. Any available remote URL",
-                    ]
-                    raise NoGitRemoteUrlError("\n".join(lines)) from None
+                try:
+                    stdout = _git("config", "--get-regexp", r"remote\..+\.url")
+                except subprocess.CalledProcessError:
+                    remote_url = None
+                else:
+                    iter_urls = (line.split(" ", 1)[1] for line in stdout.splitlines())
+                    remote_url = next(iter_urls, None)
+
+    if remote_url is None:
+        lines = [
+            "No Git remote URL found from trying:",
+            "1. Current branch remote",
+            "2. Default branch remote",
+            "3. Origin remote",
+            "4. Any available remote URL",
+        ]
+        raise NoGitRemoteUrlError("\n".join(lines)) from None
+
+    return remote_url
+
+
+def to_url_from_git() -> Callable[[str], str]:
+    """Generate a URL template function based on the current Git remote."""
+    remote_url = fetch_url()
 
     if "github.com" in remote_url:
         prefix = remote_url.removesuffix(".git")
