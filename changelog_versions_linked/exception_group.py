@@ -1,3 +1,4 @@
+# Copyright 2026 Treehouse Digital
 """Custom exception group for errors occurring while updating changelogs."""
 
 from __future__ import annotations

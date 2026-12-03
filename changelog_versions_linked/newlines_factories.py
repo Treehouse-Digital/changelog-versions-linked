@@ -1,3 +1,4 @@
+# Copyright 2026 Treehouse Digital
 """Factories for creating newlines in changelog files."""
 
 from __future__ import annotations
